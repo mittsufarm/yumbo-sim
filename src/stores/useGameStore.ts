@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { getMissionById } from '../config/missions';
 import { resetRuntimeRefs } from './runtimeRefs';
 
-export type ScreenState = 'title' | 'stage_select' | 'playing';
+export type ScreenState = 'title' | 'stage_select' | 'playing' | 'model_viewer';
 export type PlayStatus = 'ready' | 'running' | 'paused' | 'cleared' | 'failed';
 export type PauseReason = 'manual' | 'orientation' | null;
 export type ControlMode = 'work' | 'drive';
@@ -81,8 +81,18 @@ const createInitialProgress = (targetValue: number): MissionProgress => ({
 
 let toastCounter = 0;
 
+function getInitialScreen(): ScreenState {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'models' || window.location.hash === '#models') {
+      return 'model_viewer';
+    }
+  }
+  return 'title';
+}
+
 export const useGameStore = create<GameStore>()((set, get) => ({
-  screen: 'title',
+  screen: getInitialScreen(),
   currentMissionId: null,
   sessionKey: 1,
   playStatus: 'ready',

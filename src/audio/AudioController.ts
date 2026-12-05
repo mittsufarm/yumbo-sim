@@ -1,3 +1,4 @@
+import { getYumboModel } from '../config/yumboModels';
 import { telemetryRuntime } from '../stores/runtimeRefs';
 import { useGameStore } from '../stores/useGameStore';
 import { useSettingsStore } from '../stores/useSettingsStore';
@@ -122,8 +123,9 @@ class AudioController {
   update(_dt: number): void {
     if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
 
-    const { masterVolume, muted } = useSettingsStore.getState();
+    const { masterVolume, muted, selectedModelId } = useSettingsStore.getState();
     const { screen, playStatus } = useGameStore.getState();
+    const isElectric = getYumboModel(selectedModelId).powerSource === 'electric';
 
     const active =
       !muted && (screen === 'title' || (screen === 'playing' && playStatus === 'running'));
@@ -140,20 +142,30 @@ class AudioController {
     const load = Math.min(1, workLoad + trackSpeed * 0.6);
 
     if (this.engineOsc && this.engineSubOsc && this.engineFilter && this.engineGain) {
-      const pitchMult = 0.88 + load * 0.45;
-      this.engineOsc.frequency.setTargetAtTime(46 * pitchMult, now, 0.08);
-      this.engineSubOsc.frequency.setTargetAtTime(23 * pitchMult, now, 0.08);
-      this.engineFilter.frequency.setTargetAtTime(160 + load * 260, now, 0.08);
-      this.engineGain.gain.setTargetAtTime(0.11 + load * 0.09, now, 0.08);
+      if (isElectric) {
+        // Quiet brushless DC motor hum (near-silent at idle, smooth whine under load)
+        this.engineOsc.frequency.setTargetAtTime(145 + load * 145, now, 0.08);
+        this.engineSubOsc.frequency.setTargetAtTime(72.5 + load * 72.5, now, 0.08);
+        this.engineFilter.frequency.setTargetAtTime(220 + load * 320, now, 0.08);
+        this.engineGain.gain.setTargetAtTime(0.014 + load * 0.048, now, 0.08);
+      } else {
+        const pitchMult = 0.88 + load * 0.45;
+        this.engineOsc.frequency.setTargetAtTime(46 * pitchMult, now, 0.08);
+        this.engineSubOsc.frequency.setTargetAtTime(23 * pitchMult, now, 0.08);
+        this.engineFilter.frequency.setTargetAtTime(160 + load * 260, now, 0.08);
+        this.engineGain.gain.setTargetAtTime(0.11 + load * 0.09, now, 0.08);
+      }
     }
 
     if (this.hydraulicGain && this.hydraulicOsc) {
-      this.hydraulicGain.gain.setTargetAtTime(workLoad > 0.03 ? workLoad * 0.085 : 0, now, 0.06);
-      this.hydraulicOsc.frequency.setTargetAtTime(240 + workLoad * 180, now, 0.06);
+      const hydScale = isElectric ? 0.06 : 0.085;
+      this.hydraulicGain.gain.setTargetAtTime(workLoad > 0.03 ? workLoad * hydScale : 0, now, 0.06);
+      this.hydraulicOsc.frequency.setTargetAtTime((isElectric ? 290 : 240) + workLoad * 180, now, 0.06);
     }
 
     if (this.trackGain) {
-      this.trackGain.gain.setTargetAtTime(trackSpeed > 0.04 ? trackSpeed * 0.14 : 0, now, 0.07);
+      const trackScale = isElectric ? 0.075 : 0.14;
+      this.trackGain.gain.setTargetAtTime(trackSpeed > 0.04 ? trackSpeed * trackScale : 0, now, 0.07);
     }
   }
 

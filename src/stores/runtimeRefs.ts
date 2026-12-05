@@ -23,6 +23,8 @@ export interface DigSpawnEvent {
 export const inputRuntime = {
   leftStick: { x: 0, y: 0 } as RawStickInput,
   rightStick: { x: 0, y: 0 } as RawStickInput,
+  activeLeftStick: { x: 0, y: 0 } as RawStickInput,
+  activeRightStick: { x: 0, y: 0 } as RawStickInput,
   touchActiveLeft: false,
   touchActiveRight: false,
   command: {
@@ -98,6 +100,10 @@ export function resetRuntimeRefs(
   inputRuntime.leftStick.y = 0;
   inputRuntime.rightStick.x = 0;
   inputRuntime.rightStick.y = 0;
+  inputRuntime.activeLeftStick.x = 0;
+  inputRuntime.activeLeftStick.y = 0;
+  inputRuntime.activeRightStick.x = 0;
+  inputRuntime.activeRightStick.y = 0;
   inputRuntime.touchActiveLeft = false;
   inputRuntime.touchActiveRight = false;
   inputRuntime.command = {

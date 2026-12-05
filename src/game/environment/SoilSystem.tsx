@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { COLLISION_GROUPS } from '../../config/collisionGroups';
 import { GRAPHICS_PRESETS } from '../../config/graphicsPresets';
 import type { DigZoneConfig, DropZoneConfig, DumpTruckConfig } from '../../config/missions';
+import { getYumboModel } from '../../config/yumboModels';
 import { audioController } from '../../audio/AudioController';
 import { digEventsQueue, missionRuntime, telemetryRuntime } from '../../stores/runtimeRefs';
 import { useGameStore } from '../../stores/useGameStore';
@@ -177,6 +178,7 @@ export function SoilSystem({
     const bucketCenter = telemetryRuntime.bucketCenterWorldPos;
     const cupFactor = telemetryRuntime.bucketCupFactor;
     const tipVel = telemetryRuntime.bucketTipVelocity;
+    const scoopRadiusSq = getYumboModel(useSettingsStore.getState().selectedModelId).bucketScoopRadiusSq;
     let bucketCount = 0;
 
     for (let i = 0; i < bodies.length; i++) {
@@ -197,7 +199,7 @@ export function SoilSystem({
 
       // Gentle scoop retention while bucket is cupped upright
       const distSqToBucket = _clodPos.distanceToSquared(bucketCenter);
-      if (cupFactor > 0.15 && distSqToBucket < 0.34) {
+      if (cupFactor > 0.15 && distSqToBucket < scoopRadiusSq) {
         bucketCount++;
         const v = b.linvel();
         _clodVel.set(v.x, v.y, v.z);

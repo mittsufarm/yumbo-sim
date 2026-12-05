@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Environment, Lightformer } from '@react-three/drei';
 import { CuboidCollider } from '@react-three/rapier';
 import * as THREE from 'three';
 import { COLLISION_GROUPS } from '../../config/collisionGroups';
@@ -23,6 +24,36 @@ export function ConstructionSite({ dropZones = [] }: ConstructionSiteProps) {
       {/* Sky Background & Atmospheric Fog */}
       <color attach="background" args={['#b7d8f0']} />
       <fog attach="fog" args={['#b7d8f0', 28, 78]} />
+
+      {/* Offline procedural IBL environment for realistic metal/paint reflections */}
+      {graphicsQuality !== 'low' && (
+        <Environment resolution={128} frames={1}>
+          <Lightformer
+            form="rect"
+            intensity={1.9}
+            color="#e0f2fe"
+            scale={[24, 12, 1]}
+            position={[0, 12, 0]}
+            rotation={[Math.PI / 2, 0, 0]}
+          />
+          <Lightformer
+            form="circle"
+            intensity={2.6}
+            color="#fffbeb"
+            scale={6}
+            position={[12, 10, 10]}
+            target={[0, 0, 0]}
+          />
+          <Lightformer
+            form="rect"
+            intensity={0.75}
+            color="#b5946e"
+            scale={[28, 28, 1]}
+            position={[0, -6, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          />
+        </Environment>
+      )}
 
       {/* Lighting */}
       <ambientLight intensity={0.55} />

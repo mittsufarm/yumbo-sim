@@ -1,5 +1,7 @@
-import { ArrowLeft, Clock, Play, Star } from 'lucide-react';
+import { ArrowLeft, Clock, Play, Star, Zap } from 'lucide-react';
 import { MISSIONS } from '../../config/missions';
+import { OPERATOR_MODEL_LIST } from '../../config/operatorModels';
+import { YUMBO_MODEL_LIST } from '../../config/yumboModels';
 import { audioController } from '../../audio/AudioController';
 import { useGameStore } from '../../stores/useGameStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
@@ -9,11 +11,14 @@ export function StageSelectScreen() {
   const setScreen = useGameStore((s) => s.setScreen);
   const startMission = useGameStore((s) => s.startMission);
   const records = useSettingsStore((s) => s.records);
+  const selectedModelId = useSettingsStore((s) => s.selectedModelId);
+  const selectedOperatorId = useSettingsStore((s) => s.selectedOperatorId);
+  const updateSetting = useSettingsStore((s) => s.updateSetting);
 
   return (
     <div className="fixed inset-0 z-10 flex flex-col bg-slate-950/85 backdrop-blur-md safe-area-hud p-4 sm:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 shrink-0">
         <button
           type="button"
           onClick={() => setScreen('title')}
@@ -27,7 +32,56 @@ export function StageSelectScreen() {
           ミッション<span className="text-amber-400">選択</span>
         </h2>
 
-        <div className="w-24" />
+        {/* Compact Model & Operator Switchers */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-slate-900/90 p-1">
+            {YUMBO_MODEL_LIST.map((m) => {
+              const active = m.id === selectedModelId;
+              const isEv = m.powerSource === 'electric';
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => updateSetting('selectedModelId', m.id)}
+                  className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    active
+                      ? isEv
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'bg-amber-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {isEv && <Zap className="h-3 w-3" />}
+                  {m.shortName}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-slate-900/90 p-1">
+            {OPERATOR_MODEL_LIST.map((op) => {
+              const active = op.id === selectedOperatorId;
+              return (
+                <button
+                  key={op.id}
+                  type="button"
+                  onClick={() => updateSetting('selectedOperatorId', op.id)}
+                  className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                    active
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 rounded-full border border-white/30"
+                    style={{ backgroundColor: op.color }}
+                  />
+                  {op.shortName}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Stage Grid */}

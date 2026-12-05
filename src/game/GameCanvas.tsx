@@ -6,6 +6,7 @@ import { useGameStore } from '../stores/useGameStore';
 import { useSettingsStore } from '../stores/useSettingsStore';
 import { CameraRig } from './camera/CameraRig';
 import { MissionManager } from './mission/MissionManager';
+import { ModelViewerScene } from './viewer/ModelViewerScene';
 
 export function GameCanvas() {
   const graphicsQuality = useSettingsStore((s) => s.graphicsQuality);
@@ -35,10 +36,16 @@ export function GameCanvas() {
         }}
       >
         <Suspense fallback={null}>
-          <CameraRig />
-          <Physics gravity={[0, -9.81, 0]} timeStep={1 / 60} paused={physicsPaused}>
-            <MissionManager key={sessionKey} />
-          </Physics>
+          {screen === 'model_viewer' ? (
+            <ModelViewerScene />
+          ) : (
+            <>
+              <CameraRig />
+              <Physics gravity={[0, -9.81, 0]} timeStep={1 / 60} paused={physicsPaused}>
+                <MissionManager key={sessionKey} />
+              </Physics>
+            </>
+          )}
         </Suspense>
       </Canvas>
     </div>

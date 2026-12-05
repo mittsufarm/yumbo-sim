@@ -12,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { getMissionById } from '../../config/missions';
+import { getYumboModel } from '../../config/yumboModels';
 import { audioController } from '../../audio/AudioController';
 import { useGameStore, type CameraMode } from '../../stores/useGameStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
@@ -50,7 +51,9 @@ export function GameHUD() {
   const showStickGuide = useSettingsStore((s) => s.showStickGuide);
   const muted = useSettingsStore((s) => s.muted);
   const controlPattern = useSettingsStore((s) => s.controlPattern);
+  const selectedModelId = useSettingsStore((s) => s.selectedModelId);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
+  const activeModel = getYumboModel(selectedModelId);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -112,6 +115,14 @@ export function GameHUD() {
           </button>
           <span className="hidden md:inline-block rounded-lg bg-slate-900/65 px-2.5 py-1 text-xs font-semibold text-amber-300 border border-white/10">
             方式: {controlPattern.toUpperCase()}
+          </span>
+          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-900/65 px-2.5 py-1 text-xs font-semibold text-slate-200 border border-white/10">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                activeModel.powerSource === 'electric' ? 'bg-cyan-400' : 'bg-amber-400'
+              }`}
+            />
+            {activeModel.shortName}
           </span>
         </div>
 

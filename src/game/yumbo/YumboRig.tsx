@@ -1,16 +1,20 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { CuboidCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
+import { RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
 import { COLLISION_GROUPS } from '../../config/collisionGroups';
-import { YUMBO_DRIVE, YUMBO_JOINTS, YUMBO_PIVOTS } from '../../config/yumboSpecs';
+import { getYumboModel } from '../../config/yumboModels';
 import { inputRuntime, missionRuntime, telemetryRuntime } from '../../stores/runtimeRefs';
 import { useGameStore } from '../../stores/useGameStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { clamp } from '../../input/inputMapper';
 import { computeYumboFK, type YumboFKResult } from '../../utils/kinematics';
-import { getCautionStripeTexture, getCrawlerTrackTexture } from '../../utils/proceduralTextures';
-import { HydraulicCylinder, type HydraulicCylinderHandle } from './HydraulicCylinder';
+import { computeDemoStickInputs } from '../../utils/operatorIK';
+import { getCrawlerTrackTexture, getRubberTrackTexture } from '../../utils/proceduralTextures';
+import { type HydraulicCylinderHandle } from './HydraulicCylinder';
+import { OperatorModel, type OperatorModelHandle } from './OperatorModel';
+import { YUMBO_MODEL_REGISTRY } from './models/registry';
+import type { YumboModelRefs } from './models/types';
 
 interface YumboRigProps {
   spawnPosition: { x: number; y: number; z: number };
@@ -24,6 +28,11 @@ const _vel = new THREE.Vector3();
 const _angVel = new THREE.Vector3();
 
 export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
+  const selectedModelId = useSettingsStore((s) => s.selectedModelId);
+  const selectedOperatorId = useSettingsStore((s) => s.selectedOperatorId);
+  const model = useMemo(() => getYumboModel(selectedModelId), [selectedModelId]);
+  const ModelComp = YUMBO_MODEL_REGISTRY[model.id];
+
   const undercarriageRef = useRef<RapierRigidBody>(null);
   const upperBodyRbRef = useRef<RapierRigidBody>(null);
   const boomRbRef = useRef<RapierRigidBody>(null);
@@ -38,8 +47,21 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
   const beaconRef = useRef<THREE.Mesh>(null);
   const leftCabinStickRef = useRef<THREE.Group>(null);
   const rightCabinStickRef = useRef<THREE.Group>(null);
+  const leftTravelLeverRef = useRef<THREE.Group>(null);
+  const rightTravelLeverRef = useRef<THREE.Group>(null);
+  const leftWorkGripRef = useRef<THREE.Object3D | null>(null);
+  const rightWorkGripRef = useRef<THREE.Object3D | null>(null);
+  const leftTravelGripRef = useRef<THREE.Object3D | null>(null);
+  const rightTravelGripRef = useRef<THREE.Object3D | null>(null);
+  const operatorRef = useRef<OperatorModelHandle>(null);
+  const leverAnimRef = useRef({ lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 });
   const projectionGroupRef = useRef<THREE.Group>(null);
   const projectionLineRef = useRef<THREE.Mesh>(null);
+
+  // 4-bar linkage visual refs
+  const guideLinkRef = useRef<THREE.Group>(null);
+  const powerLinkRef = useRef<THREE.Group>(null);
+  const jointPinRef = useRef<THREE.Group>(null);
 
   // Cylinder anchors
   const boomCylA1 = useRef<THREE.Object3D>(null);
@@ -56,9 +78,71 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
   const armCylRef = useRef<HydraulicCylinderHandle>(null);
   const bucketCylRef = useRef<HydraulicCylinderHandle>(null);
 
-  const leftTrackTex = useMemo(() => getCrawlerTrackTexture(), []);
-  const rightTrackTex = useMemo(() => getCrawlerTrackTexture(), []);
-  const cautionTex = useMemo(() => getCautionStripeTexture(), []);
+  const { leftTrackTex, rightTrackTex } = useMemo(() => {
+    const factory =
+      model.trackTextureType === 'steel' ? getCrawlerTrackTexture : getRubberTrackTexture;
+    return {
+      leftTrackTex: factory(),
+      rightTrackTex: factory(),
+    };
+  }, [model.trackTextureType]);
+
+  useEffect(() => {
+    return () => {
+      leftTrackTex.dispose();
+      rightTrackTex.dispose();
+    };
+  }, [leftTrackTex, rightTrackTex]);
+
+  // Clamp joint angles to the active model's joint limits on mount / model switch
+  useEffect(() => {
+    telemetryRuntime.angles.boom = clamp(
+      telemetryRuntime.angles.boom,
+      model.joints.boom.min,
+      model.joints.boom.max
+    );
+    telemetryRuntime.angles.arm = clamp(
+      telemetryRuntime.angles.arm,
+      model.joints.arm.min,
+      model.joints.arm.max
+    );
+    telemetryRuntime.angles.bucket = clamp(
+      telemetryRuntime.angles.bucket,
+      model.joints.bucket.min,
+      model.joints.bucket.max
+    );
+    telemetryRuntime.velocities = { swing: 0, boom: 0, arm: 0, bucket: 0 };
+  }, [model]);
+
+  const modelRefs = useMemo<YumboModelRefs>(
+    () => ({
+      leftTrackTex,
+      rightTrackTex,
+      leftCabinStickRef,
+      rightCabinStickRef,
+      leftTravelLeverRef,
+      rightTravelLeverRef,
+      leftWorkGripRef,
+      rightWorkGripRef,
+      leftTravelGripRef,
+      rightTravelGripRef,
+      beaconRef,
+      boomCylA1,
+      boomCylB1,
+      boomCylA2,
+      boomCylB2,
+      armCylA,
+      armCylB,
+      bucketCylA,
+      bucketCylB,
+      linkage: {
+        guideLinkRef,
+        powerLinkRef,
+        jointPinRef,
+      },
+    }),
+    [leftTrackTex, rightTrackTex]
+  );
 
   const fkOut = useMemo<YumboFKResult>(
     () => ({
@@ -84,7 +168,7 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    const { screen, playStatus } = useGameStore.getState();
+    const { screen, playStatus, cameraMode, controlMode } = useGameStore.getState();
     const { showBucketProjection } = useSettingsStore.getState();
 
     const under = undercarriageRef.current;
@@ -98,15 +182,15 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
     telemetryRuntime.undercarriagePos.copy(_basePos);
     telemetryRuntime.undercarriageQuat.copy(_baseQuat);
 
-    const isTitleDemo = screen === 'title';
+    const isTitleDemo = screen === 'title' || screen === 'stage_select';
     const isActivePlay = screen === 'playing' && playStatus === 'running';
 
     if (isTitleDemo) {
       const elapsed = state.clock.elapsedTime;
       telemetryRuntime.angles.swing = Math.sin(elapsed * 0.45) * 0.65;
-      telemetryRuntime.angles.boom = -0.38 + Math.sin(elapsed * 0.75) * 0.16;
-      telemetryRuntime.angles.arm = 0.25 + Math.cos(elapsed * 0.65) * 0.28;
-      telemetryRuntime.angles.bucket = 0.35 + Math.sin(elapsed * 0.9) * 0.35;
+      telemetryRuntime.angles.boom = model.joints.boom.init + Math.sin(elapsed * 0.75) * 0.16;
+      telemetryRuntime.angles.arm = model.joints.arm.init + Math.cos(elapsed * 0.65) * 0.28;
+      telemetryRuntime.angles.bucket = model.joints.bucket.init + Math.sin(elapsed * 0.9) * 0.35;
       telemetryRuntime.totalWorkLoad = 0.12;
       telemetryRuntime.trackSpeeds.left = 0;
       telemetryRuntime.trackSpeeds.right = 0;
@@ -125,56 +209,56 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
         (Math.abs(cmd.boom) > 0.25 ? 1 : 0) +
         (Math.abs(cmd.arm) > 0.25 ? 1 : 0) +
         (Math.abs(cmd.bucket) > 0.25 ? 1 : 0);
-      const flowScale = activeAxesCount >= 3 ? YUMBO_DRIVE.multiAxisFlowFactor : 1.0;
+      const flowScale = activeAxesCount >= 3 ? model.drive.multiAxisFlowFactor : 1.0;
 
       // Swing
-      const targetSwingVel = cmd.swing * YUMBO_JOINTS.swing.maxSpeed * flowScale;
+      const targetSwingVel = cmd.swing * model.joints.swing.maxSpeed * flowScale;
       telemetryRuntime.velocities.swing = THREE.MathUtils.lerp(
         telemetryRuntime.velocities.swing,
         targetSwingVel,
-        1 - Math.exp(-YUMBO_JOINTS.swing.damping * dt)
+        1 - Math.exp(-model.joints.swing.damping * dt)
       );
       telemetryRuntime.angles.swing += telemetryRuntime.velocities.swing * dt;
 
       // Boom (gravity assist downward, slightly heavier upward)
       const boomDirFactor =
-        cmd.boom > 0 ? YUMBO_DRIVE.boomDownMultiplier : YUMBO_DRIVE.boomUpMultiplier;
-      const targetBoomVel = cmd.boom * YUMBO_JOINTS.boom.maxSpeed * flowScale * boomDirFactor;
+        cmd.boom > 0 ? model.drive.boomDownMultiplier : model.drive.boomUpMultiplier;
+      const targetBoomVel = cmd.boom * model.joints.boom.maxSpeed * flowScale * boomDirFactor;
       telemetryRuntime.velocities.boom = THREE.MathUtils.lerp(
         telemetryRuntime.velocities.boom,
         targetBoomVel,
-        1 - Math.exp(-YUMBO_JOINTS.boom.damping * dt)
+        1 - Math.exp(-model.joints.boom.damping * dt)
       );
       telemetryRuntime.angles.boom = clamp(
         telemetryRuntime.angles.boom + telemetryRuntime.velocities.boom * dt,
-        YUMBO_JOINTS.boom.min,
-        YUMBO_JOINTS.boom.max
+        model.joints.boom.min,
+        model.joints.boom.max
       );
 
       // Arm (extend command > 0 decreases arm angle; curl command < 0 increases)
-      const targetArmVel = -cmd.arm * YUMBO_JOINTS.arm.maxSpeed * flowScale;
+      const targetArmVel = -cmd.arm * model.joints.arm.maxSpeed * flowScale;
       telemetryRuntime.velocities.arm = THREE.MathUtils.lerp(
         telemetryRuntime.velocities.arm,
         targetArmVel,
-        1 - Math.exp(-YUMBO_JOINTS.arm.damping * dt)
+        1 - Math.exp(-model.joints.arm.damping * dt)
       );
       telemetryRuntime.angles.arm = clamp(
         telemetryRuntime.angles.arm + telemetryRuntime.velocities.arm * dt,
-        YUMBO_JOINTS.arm.min,
-        YUMBO_JOINTS.arm.max
+        model.joints.arm.min,
+        model.joints.arm.max
       );
 
       // Bucket (dump command > 0 decreases bucket angle; dig/curl < 0 increases)
-      const targetBucketVel = -cmd.bucket * YUMBO_JOINTS.bucket.maxSpeed * flowScale;
+      const targetBucketVel = -cmd.bucket * model.joints.bucket.maxSpeed * flowScale;
       telemetryRuntime.velocities.bucket = THREE.MathUtils.lerp(
         telemetryRuntime.velocities.bucket,
         targetBucketVel,
-        1 - Math.exp(-YUMBO_JOINTS.bucket.damping * dt)
+        1 - Math.exp(-model.joints.bucket.damping * dt)
       );
       telemetryRuntime.angles.bucket = clamp(
         telemetryRuntime.angles.bucket + telemetryRuntime.velocities.bucket * dt,
-        YUMBO_JOINTS.bucket.min,
-        YUMBO_JOINTS.bucket.max
+        model.joints.bucket.min,
+        model.joints.bucket.max
       );
 
       telemetryRuntime.totalWorkLoad = Math.min(
@@ -188,8 +272,8 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
       telemetryRuntime.trackSpeeds.left = leftTrack;
       telemetryRuntime.trackSpeeds.right = rightTrack;
 
-      const linearSpeed = (leftTrack + rightTrack) * 0.5 * YUMBO_DRIVE.maxLinearSpeed;
-      const yawRate = -(leftTrack - rightTrack) * 0.5 * YUMBO_DRIVE.maxYawRate;
+      const linearSpeed = (leftTrack + rightTrack) * 0.5 * model.drive.maxLinearSpeed;
+      const yawRate = -(leftTrack - rightTrack) * 0.5 * model.drive.maxYawRate;
 
       _forward.set(0, 0, 1).applyQuaternion(_baseQuat);
       const curLinVel = under.linvel();
@@ -200,8 +284,9 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
       under.setAngvel(_angVel, true);
 
       // Scroll track treads
-      leftTrackTex.offset.y -= leftTrack * YUMBO_DRIVE.maxLinearSpeed * dt * 0.48;
-      rightTrackTex.offset.y -= rightTrack * YUMBO_DRIVE.maxLinearSpeed * dt * 0.48;
+      const scrollStep = model.drive.maxLinearSpeed * dt * model.drive.trackTexScrollScale;
+      leftTrackTex.offset.y -= leftTrack * scrollStep;
+      rightTrackTex.offset.y -= rightTrack * scrollStep;
     } else {
       // Paused or finished: halt undercarriage drift
       under.setLinvel({ x: 0, y: Math.min(0, under.linvel().y), z: 0 }, true);
@@ -211,8 +296,8 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
       telemetryRuntime.trackSpeeds.right = 0;
     }
 
-    // Compute Forward Kinematics
-    computeYumboFK(_basePos, _baseQuat, telemetryRuntime.angles, fkOut);
+    // Compute Forward Kinematics with active model pivots
+    computeYumboFK(_basePos, _baseQuat, telemetryRuntime.angles, fkOut, model.pivots);
 
     // Sync Kinematic RigidBodies
     upperBodyRbRef.current?.setNextKinematicTranslation(fkOut.upperBodyPos);
@@ -224,11 +309,79 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
     bucketRbRef.current?.setNextKinematicTranslation(fkOut.bucketPos);
     bucketRbRef.current?.setNextKinematicRotation(fkOut.bucketQuat);
 
+    // Animate operator joysticks & travel levers BEFORE updating upperBody matrixWorld
+    let targetLx = 0;
+    let targetLy = 0;
+    let targetRx = 0;
+    let targetRy = 0;
+    let targetLt = 0;
+    let targetRt = 0;
+    let driveMode = false;
+
+    if (isTitleDemo) {
+      const demo = computeDemoStickInputs(state.clock.elapsedTime);
+      targetLx = demo.left.x;
+      targetLy = demo.left.y;
+      targetRx = demo.right.x;
+      targetRy = demo.right.y;
+    } else if (isActivePlay) {
+      driveMode = controlMode === 'drive';
+      if (driveMode) {
+        targetLt = telemetryRuntime.trackSpeeds.left;
+        targetRt = telemetryRuntime.trackSpeeds.right;
+      } else {
+        targetLx = inputRuntime.activeLeftStick.x;
+        targetLy = inputRuntime.activeLeftStick.y;
+        targetRx = inputRuntime.activeRightStick.x;
+        targetRy = inputRuntime.activeRightStick.y;
+      }
+    }
+
+    const lever = leverAnimRef.current;
+    const leverAlpha = 1 - Math.exp(-14 * dt);
+    lever.lx = THREE.MathUtils.lerp(lever.lx, targetLx, leverAlpha);
+    lever.ly = THREE.MathUtils.lerp(lever.ly, targetLy, leverAlpha);
+    lever.rx = THREE.MathUtils.lerp(lever.rx, targetRx, leverAlpha);
+    lever.ry = THREE.MathUtils.lerp(lever.ry, targetRy, leverAlpha);
+    lever.lt = THREE.MathUtils.lerp(lever.lt, targetLt, leverAlpha);
+    lever.rt = THREE.MathUtils.lerp(lever.rt, targetRt, leverAlpha);
+
+    if (leftCabinStickRef.current) {
+      leftCabinStickRef.current.rotation.x = lever.ly * 0.42;
+      leftCabinStickRef.current.rotation.z = lever.lx * 0.42;
+    }
+    if (rightCabinStickRef.current) {
+      rightCabinStickRef.current.rotation.x = lever.ry * 0.42;
+      rightCabinStickRef.current.rotation.z = lever.rx * 0.42;
+    }
+    if (leftTravelLeverRef.current) {
+      leftTravelLeverRef.current.rotation.x = lever.lt * 0.42;
+    }
+    if (rightTravelLeverRef.current) {
+      rightTravelLeverRef.current.rotation.x = lever.rt * 0.42;
+    }
+
     // Sync Visual Groups immediately for zero-lag rendering
     if (upperBodyVisRef.current) {
       upperBodyVisRef.current.position.copy(fkOut.upperBodyPos);
       upperBodyVisRef.current.quaternion.copy(fkOut.upperBodyQuat);
       upperBodyVisRef.current.updateMatrixWorld(true);
+
+      operatorRef.current?.updatePose({
+        upperBodyGroup: upperBodyVisRef.current,
+        leftWorkGrip: leftWorkGripRef.current,
+        rightWorkGrip: rightWorkGripRef.current,
+        leftTravelGrip: leftTravelGripRef.current,
+        rightTravelGrip: rightTravelGripRef.current,
+        driveMode,
+        leftStickX: lever.lx,
+        leftStickY: lever.ly,
+        rightStickX: lever.rx,
+        rightStickY: lever.ry,
+        headYawTarget: clamp(telemetryRuntime.velocities.swing * 0.25, -0.35, 0.35),
+        visible: !(screen === 'playing' && cameraMode === 'fps_cabin'),
+        dt,
+      });
     }
     if (boomVisRef.current) {
       boomVisRef.current.position.copy(fkOut.boomPos);
@@ -238,6 +391,11 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
     if (armVisRef.current) {
       armVisRef.current.position.copy(fkOut.armPos);
       armVisRef.current.quaternion.copy(fkOut.armQuat);
+      ModelComp.updateLinkage(
+        telemetryRuntime.angles.bucket,
+        model.pivots.BUCKET_PIVOT,
+        modelRefs.linkage
+      );
       armVisRef.current.updateMatrixWorld(true);
     }
     if (bucketVisRef.current) {
@@ -248,24 +406,11 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
 
     // Sync Hydraulic Cylinders
     boomCylRef1.current?.sync(boomCylA1.current, boomCylB1.current);
-    boomCylRef2.current?.sync(boomCylA2.current, boomCylB2.current);
+    if (ModelComp.hasDualBoomCylinders) {
+      boomCylRef2.current?.sync(boomCylA2.current, boomCylB2.current);
+    }
     armCylRef.current?.sync(armCylA.current, armCylB.current);
     bucketCylRef.current?.sync(bucketCylA.current, bucketCylB.current);
-
-    // Animate cabin operator joysticks
-    if (leftCabinStickRef.current) {
-      leftCabinStickRef.current.rotation.x = inputRuntime.leftStick.y * 0.35;
-      leftCabinStickRef.current.rotation.z = -inputRuntime.leftStick.x * 0.35;
-    }
-    if (rightCabinStickRef.current) {
-      rightCabinStickRef.current.rotation.x = inputRuntime.rightStick.y * 0.35;
-      rightCabinStickRef.current.rotation.z = -inputRuntime.rightStick.x * 0.35;
-    }
-
-    // Rotate roof warning beacon
-    if (beaconRef.current) {
-      beaconRef.current.rotation.y += dt * 7.0;
-    }
 
     // Update Telemetry
     telemetryRuntime.upperBodyPos.copy(fkOut.upperBodyPos);
@@ -298,6 +443,8 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
     }
   });
 
+  const ringScale = model.projectionRingRadius / 0.4;
+
   return (
     <group>
       {/* 1. Undercarriage (Dynamic RigidBody) */}
@@ -306,180 +453,36 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
         type="dynamic"
         position={[spawnPosition.x, spawnPosition.y, spawnPosition.z]}
         rotation={[0, spawnRotationY, 0]}
-        mass={8000}
+        mass={model.mass}
         enabledRotations={[false, true, false]}
         linearDamping={2.0}
         angularDamping={3.0}
         collisionGroups={COLLISION_GROUPS.YUMBO_LOWER}
         name="yumbo-undercarriage"
       >
-        <CuboidCollider args={[0.32, 0.38, 1.85]} position={[0.95, 0.38, 0]} friction={1.1} />
-        <CuboidCollider args={[0.32, 0.38, 1.85]} position={[-0.95, 0.38, 0]} friction={1.1} />
-        <CuboidCollider args={[0.68, 0.25, 1.05]} position={[0, 0.62, 0]} />
-
-        {/* Left & Right Track Assemblies */}
-        {[
-          { x: 0.95, tex: leftTrackTex },
-          { x: -0.95, tex: rightTrackTex },
-        ].map((track, idx) => (
-          <group key={idx} position={[track.x, 0.38, 0]}>
-            <mesh castShadow receiveShadow>
-              <boxGeometry args={[0.58, 0.72, 3.3]} />
-              <meshStandardMaterial map={track.tex} roughness={0.85} metalness={0.2} />
-            </mesh>
-            <mesh position={[0, 0, 1.65]} rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.36, 0.36, 0.58, 14]} />
-              <meshStandardMaterial map={track.tex} roughness={0.85} />
-            </mesh>
-            <mesh position={[0, 0, -1.65]} rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.36, 0.36, 0.58, 14]} />
-              <meshStandardMaterial map={track.tex} roughness={0.85} />
-            </mesh>
-            {/* Track side guard beam */}
-            <mesh position={[0, 0.04, 0]} castShadow>
-              <boxGeometry args={[0.64, 0.3, 2.75]} />
-              <meshStandardMaterial color="#2b2f35" roughness={0.5} metalness={0.6} />
-            </mesh>
-          </group>
-        ))}
-
-        {/* Carbody H-Frame & Swing Ring */}
-        <mesh position={[0, 0.52, 0]} castShadow>
-          <boxGeometry args={[1.65, 0.28, 1.8]} />
-          <meshStandardMaterial color="#26292e" roughness={0.5} metalness={0.65} />
-        </mesh>
-        <mesh position={[0, 0.82, 0]} castShadow>
-          <cylinderGeometry args={[0.72, 0.78, 0.24, 20]} />
-          <meshStandardMaterial color="#1d2024" roughness={0.4} metalness={0.75} />
-        </mesh>
-        {/* Front direction indicator bar */}
-        <mesh position={[0, 0.35, 1.98]} castShadow>
-          <boxGeometry args={[1.5, 0.22, 0.16]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.45} metalness={0.3} />
-        </mesh>
+        <ModelComp.UndercarriageColliders />
+        <ModelComp.UndercarriageVisuals leftTrackTex={leftTrackTex} rightTrackTex={rightTrackTex} />
       </RigidBody>
 
-      {/* 2. UpperBody Kinematic RigidBody */}
+      {/* 2. UpperBody Kinematic RigidBody + Visuals */}
       <RigidBody
         ref={upperBodyRbRef}
         type="kinematicPosition"
-        position={[spawnPosition.x, spawnPosition.y + YUMBO_PIVOTS.UPPER_BODY_PIVOT[1], spawnPosition.z]}
+        position={[
+          spawnPosition.x,
+          spawnPosition.y + model.pivots.UPPER_BODY_PIVOT[1],
+          spawnPosition.z,
+        ]}
         quaternion={spawnQuat}
         collisionGroups={COLLISION_GROUPS.YUMBO_UPPER}
         name="yumbo-upper"
       >
-        <CuboidCollider args={[1.05, 0.52, 1.4]} position={[0, 0.58, -0.35]} />
-        <CuboidCollider args={[0.48, 0.72, 0.78]} position={[0.58, 1.12, 0.22]} />
+        <ModelComp.UpperBodyColliders />
       </RigidBody>
 
-      {/* UpperBody Visuals */}
       <group ref={upperBodyVisRef}>
-        {/* Main Deck & Engine Housing */}
-        <mesh position={[0, 0.35, -0.25]} castShadow receiveShadow>
-          <boxGeometry args={[2.1, 0.42, 2.6]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.42} metalness={0.25} />
-        </mesh>
-        {/* Rear Engine Cowling */}
-        <mesh position={[-0.15, 0.85, -0.82]} castShadow>
-          <boxGeometry args={[1.7, 0.65, 1.35]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.42} metalness={0.25} />
-        </mesh>
-        {/* Counterweight */}
-        <mesh position={[0, 0.76, -1.56]} castShadow>
-          <boxGeometry args={[2.12, 0.84, 0.44]} />
-          <meshStandardMaterial color="#2b2e33" roughness={0.55} metalness={0.55} />
-        </mesh>
-        {/* Caution Stripe on Counterweight */}
-        <mesh position={[0, 0.6, -1.79]}>
-          <planeGeometry args={[1.95, 0.22]} />
-          <meshStandardMaterial map={cautionTex} roughness={0.6} side={THREE.DoubleSide} />
-        </mesh>
-        {/* Exhaust Pipe */}
-        <mesh position={[-0.55, 1.45, -1.1]} castShadow>
-          <cylinderGeometry args={[0.065, 0.08, 0.7, 10]} />
-          <meshStandardMaterial color="#383c42" roughness={0.4} metalness={0.8} />
-        </mesh>
-        {/* Boom Mount Brackets */}
-        <mesh position={[-0.1, 0.58, 0.85]} castShadow>
-          <boxGeometry args={[0.62, 0.52, 0.68]} />
-          <meshStandardMaterial color="#26292e" roughness={0.5} metalness={0.65} />
-        </mesh>
-
-        {/* Operator Cabin (Left Side +X) */}
-        <group position={[0.58, 0.56, 0.22]}>
-          {/* Cabin Floor & Base */}
-          <mesh position={[0, 0.12, 0]} castShadow>
-            <boxGeometry args={[0.92, 0.24, 1.48]} />
-            <meshStandardMaterial color="#24272c" roughness={0.6} />
-          </mesh>
-          {/* Operator Seat */}
-          <mesh position={[0, 0.42, -0.22]}>
-            <boxGeometry args={[0.48, 0.36, 0.46]} />
-            <meshStandardMaterial color="#1c1e22" roughness={0.85} />
-          </mesh>
-          <mesh position={[0, 0.74, -0.38]}>
-            <boxGeometry args={[0.46, 0.52, 0.14]} />
-            <meshStandardMaterial color="#1c1e22" roughness={0.85} />
-          </mesh>
-          {/* Animated Cabin Joysticks (Visible in FPS!) */}
-          <group ref={leftCabinStickRef} position={[0.28, 0.55, 0.08]}>
-            <mesh position={[0, 0.14, 0]}>
-              <cylinderGeometry args={[0.02, 0.025, 0.28, 8]} />
-              <meshStandardMaterial color="#111315" />
-            </mesh>
-            <mesh position={[0, 0.29, 0]}>
-              <sphereGeometry args={[0.04, 10, 10]} />
-              <meshStandardMaterial color="#f5b800" />
-            </mesh>
-          </group>
-          <group ref={rightCabinStickRef} position={[-0.28, 0.55, 0.08]}>
-            <mesh position={[0, 0.14, 0]}>
-              <cylinderGeometry args={[0.02, 0.025, 0.28, 8]} />
-              <meshStandardMaterial color="#111315" />
-            </mesh>
-            <mesh position={[0, 0.29, 0]}>
-              <sphereGeometry args={[0.04, 10, 10]} />
-              <meshStandardMaterial color="#f5b800" />
-            </mesh>
-          </group>
-          {/* Cabin Pillars & Roof */}
-          {[
-            [-0.42, 0.75, 0.68],
-            [0.42, 0.75, 0.68],
-            [-0.42, 0.75, -0.68],
-            [0.42, 0.75, -0.68],
-          ].map((p, i) => (
-            <mesh key={i} position={p as [number, number, number]} castShadow>
-              <boxGeometry args={[0.07, 1.32, 0.07]} />
-              <meshStandardMaterial color="#1e2024" roughness={0.5} metalness={0.6} />
-            </mesh>
-          ))}
-          <mesh position={[0, 1.42, 0]} castShadow>
-            <boxGeometry args={[0.96, 0.1, 1.52]} />
-            <meshStandardMaterial color="#f5b800" roughness={0.42} />
-          </mesh>
-          {/* Translucent Glass Windows */}
-          <mesh position={[0, 0.78, 0.02]}>
-            <boxGeometry args={[0.88, 1.18, 1.38]} />
-            <meshStandardMaterial
-              color="#7ec8e3"
-              transparent
-              opacity={0.22}
-              depthWrite={false}
-              roughness={0.1}
-              metalness={0.2}
-            />
-          </mesh>
-          {/* Warning Beacon */}
-          <mesh ref={beaconRef} position={[0, 1.54, -0.45]}>
-            <cylinderGeometry args={[0.08, 0.1, 0.14, 10]} />
-            <meshStandardMaterial color="#ff9e00" emissive="#ff7b00" emissiveIntensity={1.6} />
-          </mesh>
-        </group>
-
-        {/* Cylinder Anchor A on UpperBody */}
-        <object3D ref={boomCylA1} position={[0.12, 0.36, 1.12]} />
-        <object3D ref={boomCylA2} position={[-0.32, 0.36, 1.12]} />
+        <ModelComp.UpperBodyVisuals refs={modelRefs} />
+        <OperatorModel ref={operatorRef} operatorId={selectedOperatorId} seat={model.seat} />
       </group>
 
       {/* 3. Boom Kinematic RigidBody + Visuals */}
@@ -489,35 +492,11 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
         collisionGroups={COLLISION_GROUPS.YUMBO_UPPER}
         name="yumbo-boom"
       >
-        <CuboidCollider args={[0.18, 0.24, 1.25]} position={[0, 0.85, 1.15]} rotation={[-0.6, 0, 0]} />
-        <CuboidCollider args={[0.16, 0.22, 1.2]} position={[0, 0.95, 3.25]} rotation={[0.5, 0, 0]} />
+        <ModelComp.BoomColliders />
       </RigidBody>
 
       <group ref={boomVisRef}>
-        {/* Boom Lower Segment */}
-        <mesh position={[0, 0.78, 1.12]} rotation={[-0.62, 0, 0]} castShadow>
-          <boxGeometry args={[0.34, 0.44, 2.65]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.42} metalness={0.3} />
-        </mesh>
-        {/* Boom Elbow Reinforce */}
-        <mesh position={[0, 1.48, 2.22]} castShadow>
-          <boxGeometry args={[0.38, 0.56, 0.56]} />
-          <meshStandardMaterial color="#2b2e33" roughness={0.45} metalness={0.6} />
-        </mesh>
-        {/* Boom Upper Segment reaching ARM_PIVOT [0, 0.30, 4.35] */}
-        <mesh position={[0, 0.92, 3.28]} rotation={[0.49, 0, 0]} castShadow>
-          <boxGeometry args={[0.3, 0.38, 2.48]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.42} metalness={0.3} />
-        </mesh>
-        {/* Pivot Pin Visual */}
-        <mesh position={[0, 0.3, 4.35]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.12, 0.12, 0.46, 12]} />
-          <meshStandardMaterial color="#1a1c20" metalness={0.8} roughness={0.3} />
-        </mesh>
-
-        <object3D ref={boomCylB1} position={[0.22, 0.82, 1.75]} />
-        <object3D ref={boomCylB2} position={[-0.22, 0.82, 1.75]} />
-        <object3D ref={armCylA} position={[0, 1.78, 2.15]} />
+        <ModelComp.BoomVisuals refs={modelRefs} />
       </group>
 
       {/* 4. Arm Kinematic RigidBody + Visuals */}
@@ -527,28 +506,11 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
         collisionGroups={COLLISION_GROUPS.YUMBO_UPPER}
         name="yumbo-arm"
       >
-        <CuboidCollider args={[0.14, 1.25, 0.18]} position={[0, -1.2, 0]} />
+        <ModelComp.ArmColliders />
       </RigidBody>
 
       <group ref={armVisRef}>
-        {/* Upper Cylinder Lug */}
-        <mesh position={[0, 0.25, -0.02]} castShadow>
-          <boxGeometry args={[0.26, 0.72, 0.28]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.42} metalness={0.3} />
-        </mesh>
-        {/* Main Stick Beam reaching BUCKET_PIVOT [0, -2.50, 0] */}
-        <mesh position={[0, -1.25, 0]} castShadow>
-          <boxGeometry args={[0.24, 2.55, 0.3]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.42} metalness={0.3} />
-        </mesh>
-        {/* Bucket Pivot Pin */}
-        <mesh position={[0, -2.5, 0]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.1, 0.1, 0.42, 12]} />
-          <meshStandardMaterial color="#1a1c20" metalness={0.8} roughness={0.3} />
-        </mesh>
-
-        <object3D ref={armCylB} position={[0, 0.52, -0.08]} />
-        <object3D ref={bucketCylA} position={[0, -0.45, 0.24]} />
+        <ModelComp.ArmVisuals refs={modelRefs} />
       </group>
 
       {/* 5. Bucket Concave Kinematic RigidBody + Visuals */}
@@ -558,67 +520,23 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
         collisionGroups={COLLISION_GROUPS.YUMBO_UPPER}
         name="yumbo-bucket"
       >
-        {/* 5-wall concave scoop colliders */}
-        <CuboidCollider args={[0.42, 0.05, 0.44]} position={[0, -0.8, -0.12]} friction={0.8} />
-        <CuboidCollider args={[0.42, 0.24, 0.05]} position={[0, -0.56, 0.32]} friction={0.8} />
-        <CuboidCollider
-          args={[0.42, 0.22, 0.05]}
-          position={[0, -0.22, 0.22]}
-          rotation={[-0.4, 0, 0]}
-          friction={0.8}
-        />
-        <CuboidCollider args={[0.04, 0.38, 0.44]} position={[0.42, -0.48, -0.1]} friction={0.7} />
-        <CuboidCollider args={[0.04, 0.38, 0.44]} position={[-0.42, -0.48, -0.1]} friction={0.7} />
+        <ModelComp.BucketColliders />
       </RigidBody>
 
       <group ref={bucketVisRef}>
-        {/* Bucket Bottom Floor */}
-        <mesh position={[0, -0.8, -0.12]} castShadow receiveShadow>
-          <boxGeometry args={[0.88, 0.08, 0.9]} />
-          <meshStandardMaterial color="#2a2d32" roughness={0.55} metalness={0.65} />
-        </mesh>
-        {/* Bucket Back Lower Wall */}
-        <mesh position={[0, -0.56, 0.32]} castShadow receiveShadow>
-          <boxGeometry args={[0.88, 0.5, 0.09]} />
-          <meshStandardMaterial color="#2a2d32" roughness={0.55} metalness={0.65} />
-        </mesh>
-        {/* Bucket Back Upper Wall */}
-        <mesh position={[0, -0.2, 0.22]} rotation={[-0.42, 0, 0]} castShadow>
-          <boxGeometry args={[0.88, 0.46, 0.09]} />
-          <meshStandardMaterial color="#2a2d32" roughness={0.55} metalness={0.65} />
-        </mesh>
-        {/* Bucket Side Cheeks */}
-        <mesh position={[0.42, -0.48, -0.1]} castShadow>
-          <boxGeometry args={[0.07, 0.74, 0.88]} />
-          <meshStandardMaterial color="#34383e" roughness={0.5} metalness={0.65} />
-        </mesh>
-        <mesh position={[-0.42, -0.48, -0.1]} castShadow>
-          <boxGeometry args={[0.07, 0.74, 0.88]} />
-          <meshStandardMaterial color="#34383e" roughness={0.5} metalness={0.65} />
-        </mesh>
-        {/* Cutting Edge & 4 Steel Digging Teeth */}
-        <mesh position={[0, -0.8, -0.56]} castShadow>
-          <boxGeometry args={[0.88, 0.09, 0.1]} />
-          <meshStandardMaterial color="#f5b800" roughness={0.4} metalness={0.4} />
-        </mesh>
-        {[-0.3, -0.1, 0.1, 0.3].map((tx, idx) => (
-          <mesh key={idx} position={[tx, -0.81, -0.66]} rotation={[-Math.PI / 2, 0, 0]} castShadow>
-            <coneGeometry args={[0.045, 0.18, 4]} />
-            <meshStandardMaterial color="#adb5bd" roughness={0.3} metalness={0.85} />
-          </mesh>
-        ))}
-
-        <object3D ref={bucketCylB} position={[0, -0.1, 0.24]} />
+        <ModelComp.BucketVisuals />
       </group>
 
       {/* 6. World-space Hydraulic Cylinders */}
-      <HydraulicCylinder ref={boomCylRef1} tubeLength={1.35} rodLength={1.25} />
-      <HydraulicCylinder ref={boomCylRef2} tubeLength={1.35} rodLength={1.25} />
-      <HydraulicCylinder ref={armCylRef} tubeLength={1.45} rodLength={1.4} tubeRadius={0.07} />
-      <HydraulicCylinder ref={bucketCylRef} tubeLength={1.25} rodLength={1.15} tubeRadius={0.055} rodRadius={0.035} />
+      <ModelComp.Cylinders
+        boomCylRef1={boomCylRef1}
+        boomCylRef2={boomCylRef2}
+        armCylRef={armCylRef}
+        bucketCylRef={bucketCylRef}
+      />
 
       {/* 7. Bucket Tip Ground Projection Guide Ring */}
-      <group ref={projectionGroupRef} visible={false}>
+      <group ref={projectionGroupRef} visible={false} scale={[ringScale, 1, ringScale]}>
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.35, 0.45, 24]} />
           <meshBasicMaterial color="#fbbf24" transparent opacity={0.75} side={THREE.DoubleSide} />
@@ -628,7 +546,7 @@ export function YumboRig({ spawnPosition, spawnRotationY }: YumboRigProps) {
           <meshBasicMaterial color="#fbbf24" transparent opacity={0.55} side={THREE.DoubleSide} />
         </mesh>
         <mesh ref={projectionLineRef}>
-          <cylinderGeometry args={[0.012, 0.012, 1, 6]} />
+          <cylinderGeometry args={[0.012 / ringScale, 0.012 / ringScale, 1, 6]} />
           <meshBasicMaterial color="#fbbf24" transparent opacity={0.35} />
         </mesh>
       </group>

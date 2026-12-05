@@ -1,9 +1,10 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
 import { getMissionById } from '../../config/missions';
 import { audioController } from '../../audio/AudioController';
 import { inputManager } from '../../input/InputManager';
-import { missionRuntime } from '../../stores/runtimeRefs';
+import { missionRuntime, telemetryRuntime } from '../../stores/runtimeRefs';
 import { useGameStore } from '../../stores/useGameStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { evaluateMissionResult } from '../../utils/scoring';
@@ -18,7 +19,25 @@ import { YumboRig } from '../yumbo/YumboRig';
 export function MissionManager() {
   const currentMissionId = useGameStore((s) => s.currentMissionId);
   const screen = useGameStore((s) => s.screen);
+  const selectedModelId = useSettingsStore((s) => s.selectedModelId);
   const mission = useMemo(() => getMissionById(currentMissionId), [currentMissionId]);
+
+  // Preserve current undercarriage world pose when switching models mid-mission
+  const rigSpawn = useMemo(() => {
+    if (screen === 'playing') {
+      const p = telemetryRuntime.undercarriagePos;
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(
+        telemetryRuntime.undercarriageQuat
+      );
+      const rotY = Math.atan2(forward.x, forward.z);
+      return {
+        position: { x: p.x, y: Math.max(0.05, p.y), z: p.z },
+        rotationY: Number.isFinite(rotY) ? rotY : mission.yumboSpawn.rotationY,
+      };
+    }
+    return mission.yumboSpawn;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedModelId, mission]);
 
   const elapsedRef = useRef(0);
   const hudSyncTimerRef = useRef(0);
@@ -129,8 +148,9 @@ export function MissionManager() {
       <ConstructionSite dropZones={mission.dropZones} />
 
       <YumboRig
-        spawnPosition={mission.yumboSpawn.position}
-        spawnRotationY={mission.yumboSpawn.rotationY}
+        key={selectedModelId}
+        spawnPosition={rigSpawn.position}
+        spawnRotationY={rigSpawn.rotationY}
       />
 
       <Terrain digZones={mission.digZones} />

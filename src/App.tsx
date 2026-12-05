@@ -8,6 +8,7 @@ import { PauseModal } from './ui/modals/PauseModal';
 import { ResultModal } from './ui/modals/ResultModal';
 import { SettingsModal } from './ui/modals/SettingsModal';
 import { OrientationGuard } from './ui/OrientationGuard';
+import { ModelViewerOverlay } from './ui/screens/ModelViewerOverlay';
 import { StageSelectScreen } from './ui/screens/StageSelectScreen';
 import { TitleScreen } from './ui/screens/TitleScreen';
 
@@ -49,6 +50,7 @@ export default function App() {
       {screen === 'title' && <TitleScreen onOpenSettings={() => setSettingsOpen(true)} />}
       {screen === 'stage_select' && <StageSelectScreen />}
       {screen === 'playing' && <GameHUD />}
+      {screen === 'model_viewer' && <ModelViewerOverlay />}
 
       {/* Modals */}
       {showPauseModal && <PauseModal onOpenSettings={() => setSettingsOpen(true)} />}

@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { ControlPatternId } from '../config/controlPatterns';
 import { detectDefaultQuality, type GraphicsQuality } from '../config/graphicsPresets';
+import { DEFAULT_OPERATOR_MODEL_ID, type OperatorModelId } from '../config/operatorModels';
+import { DEFAULT_YUMBO_MODEL_ID, type YumboModelId } from '../config/yumboModels';
 
 export type DriveModeType = 'twin_lever' | 'single_stick';
 
@@ -19,6 +21,8 @@ export interface MissionSaveInput {
 }
 
 export interface SettingsState {
+  selectedModelId: YumboModelId;
+  selectedOperatorId: OperatorModelId;
   controlPattern: ControlPatternId;
   driveModeType: DriveModeType;
   invertBoomY: boolean;
@@ -69,6 +73,8 @@ const safeStorage: StateStorage = {
 export const useSettingsStore = create<SettingsStore>()(
   persist(
     (set) => ({
+      selectedModelId: DEFAULT_YUMBO_MODEL_ID,
+      selectedOperatorId: DEFAULT_OPERATOR_MODEL_ID,
       controlPattern: 'jis',
       driveModeType: 'twin_lever',
       invertBoomY: false,

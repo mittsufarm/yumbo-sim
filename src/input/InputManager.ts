@@ -63,6 +63,8 @@ class InputManager {
       this.keyRight = { x: 0, y: 0 };
       inputRuntime.leftStick = { x: 0, y: 0 };
       inputRuntime.rightStick = { x: 0, y: 0 };
+      inputRuntime.activeLeftStick = { x: 0, y: 0 };
+      inputRuntime.activeRightStick = { x: 0, y: 0 };
       inputRuntime.touchActiveLeft = false;
       inputRuntime.touchActiveRight = false;
     };
@@ -158,6 +160,11 @@ class InputManager {
           ? gp!.right.y
           : kb.right.y,
     };
+
+    inputRuntime.activeLeftStick.x = mergedLeft.x;
+    inputRuntime.activeLeftStick.y = mergedLeft.y;
+    inputRuntime.activeRightStick.x = mergedRight.x;
+    inputRuntime.activeRightStick.y = mergedRight.y;
 
     inputRuntime.command = mapSticksToCommand(
       mergedLeft,

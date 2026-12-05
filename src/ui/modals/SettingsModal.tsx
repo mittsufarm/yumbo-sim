@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Trash2, X, Zap } from 'lucide-react';
 import { CONTROL_PATTERN_LIST, CONTROL_PATTERNS } from '../../config/controlPatterns';
 import type { GraphicsQuality } from '../../config/graphicsPresets';
+import { OPERATOR_MODEL_LIST } from '../../config/operatorModels';
+import { YUMBO_MODEL_LIST } from '../../config/yumboModels';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 
 interface SettingsModalProps {
@@ -44,6 +46,97 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 text-xs sm:text-sm">
+          {/* Excavator Model Selector */}
+          <section className="space-y-2.5">
+            <h3 className="font-bold text-amber-400">使用ユンボ（モデル選択）</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {YUMBO_MODEL_LIST.map((m) => {
+                const selected = m.id === settings.selectedModelId;
+                const isEv = m.powerSource === 'electric';
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => settings.updateSetting('selectedModelId', m.id)}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      selected
+                        ? isEv
+                          ? 'border-cyan-400 bg-cyan-500/15 text-white'
+                          : 'border-amber-400 bg-amber-500/15 text-white'
+                        : 'border-white/10 bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400">
+                          {m.manufacturer} · {m.category}
+                        </div>
+                        <div className="text-sm font-extrabold text-white">{m.name}</div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                          isEv
+                            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                        }`}
+                      >
+                        {isEv && <Zap className="h-3 w-3" />}
+                        {m.badgeLabel}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-300 leading-relaxed">
+                      {m.description}
+                    </p>
+                    <div className="mt-2 grid grid-cols-2 gap-1 text-[10px] text-slate-400 bg-slate-950/50 rounded-lg p-1.5">
+                      <span>質量: {m.specs.weight}</span>
+                      <span>全幅: {m.specs.width}</span>
+                      <span>動力: {m.specs.power}</span>
+                      <span>バケット: {m.specs.bucket}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Operator Character Selector */}
+          <section className="space-y-2.5">
+            <h3 className="font-bold text-amber-400">搭乗オペレーター（人物モデル）</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {OPERATOR_MODEL_LIST.map((op) => {
+                const selected = op.id === settings.selectedOperatorId;
+                return (
+                  <button
+                    key={op.id}
+                    type="button"
+                    onClick={() => settings.updateSetting('selectedOperatorId', op.id)}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      selected
+                        ? 'border-cyan-400 bg-cyan-500/15 text-white'
+                        : 'border-white/10 bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="inline-block h-3.5 w-3.5 rounded-full border border-white/40 shrink-0"
+                          style={{ backgroundColor: op.color }}
+                        />
+                        <span className="font-extrabold text-white">{op.name}</span>
+                      </div>
+                      <span className="rounded bg-slate-950/60 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                        {op.heightLabel}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-300 leading-relaxed">
+                      {op.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           {/* Control Pattern Selector + Diagram */}
           <section className="space-y-3">
             <h3 className="font-bold text-amber-400">操作パターン（2本レバー配列）</h3>

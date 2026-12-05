@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { YUMBO_PIVOTS } from '../../config/yumboSpecs';
+import { getYumboModel } from '../../config/yumboModels';
 import { freeOrbitRuntime, telemetryRuntime } from '../../stores/runtimeRefs';
 import { useGameStore } from '../../stores/useGameStore';
+import { useSettingsStore } from '../../stores/useSettingsStore';
 import { clamp } from '../../input/inputMapper';
 
 const _desiredPos = new THREE.Vector3();
@@ -66,6 +67,7 @@ export function CameraRig() {
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const { screen, cameraMode } = useGameStore.getState();
+    const model = getYumboModel(useSettingsStore.getState().selectedModelId);
     const upperPos = telemetryRuntime.upperBodyPos;
     const upperQuat = telemetryRuntime.upperBodyQuat;
     const tipPos = telemetryRuntime.bucketTipWorldPos;
@@ -82,27 +84,29 @@ export function CameraRig() {
     if (screen !== 'playing') {
       // Title / Stage Select gentle orbiting showcase
       const t = state.clock.elapsedTime * 0.22;
+      const r = model.camera.titleOrbitRadius;
+      const [tx, ty, tz] = model.camera.titleTargetOffset;
       _desiredPos.set(
-        upperPos.x + Math.sin(t) * 8.5,
-        upperPos.y + 3.4 + Math.sin(t * 0.7) * 0.5,
-        upperPos.z + Math.cos(t) * 8.5
+        upperPos.x + Math.sin(t) * r,
+        upperPos.y + model.camera.titleOrbitHeight + Math.sin(t * 0.7) * 0.4,
+        upperPos.z + Math.cos(t) * r
       );
-      _desiredTarget.set(upperPos.x, upperPos.y + 0.9, upperPos.z + 1.2);
+      _desiredTarget.set(upperPos.x + tx, upperPos.y + ty, upperPos.z + tz);
       smoothLambda = 4.0;
     } else if (cameraMode === 'fps_cabin') {
-      _cabinEye.set(...YUMBO_PIVOTS.CABIN_EYE_LOCAL).applyQuaternion(upperQuat).add(upperPos);
-      _cabinLook.set(0.35, 1.15, 4.8).applyQuaternion(upperQuat).add(upperPos);
+      _cabinEye.set(...model.pivots.CABIN_EYE_LOCAL).applyQuaternion(upperQuat).add(upperPos);
+      _cabinLook.set(...model.camera.fpsLook).applyQuaternion(upperQuat).add(upperPos);
       _desiredPos.copy(_cabinEye);
       _desiredTarget.copy(_cabinLook);
       smoothLambda = 24.0;
     } else if (cameraMode === 'bucket_focus') {
-      _offset.set(-4.2, 3.8, -1.6).applyQuaternion(upperQuat);
+      _offset.set(...model.camera.bucketOffset).applyQuaternion(upperQuat);
       _desiredPos.copy(upperPos).add(_offset);
       _desiredTarget.copy(tipPos).add(new THREE.Vector3(0, 0.35, 0));
       smoothLambda = 7.5;
     } else if (cameraMode === 'free_orbit') {
       const { yaw, pitch, distance } = freeOrbitRuntime;
-      _desiredTarget.set(upperPos.x, upperPos.y + 0.9, upperPos.z);
+      _desiredTarget.set(upperPos.x, upperPos.y + 0.85, upperPos.z);
       _desiredPos.set(
         _desiredTarget.x + Math.sin(yaw) * Math.cos(pitch) * distance,
         _desiredTarget.y + Math.sin(pitch) * distance,
@@ -111,9 +115,9 @@ export function CameraRig() {
       smoothLambda = 10.0;
     } else {
       // tps_follow (default)
-      _offset.set(-3.0, 5.2, -7.2).applyQuaternion(upperQuat);
+      _offset.set(...model.camera.tpsOffset).applyQuaternion(upperQuat);
       _desiredPos.copy(upperPos).add(_offset);
-      _desiredTarget.set(0, 0.85, 3.2).applyQuaternion(upperQuat).add(upperPos);
+      _desiredTarget.set(...model.camera.tpsTarget).applyQuaternion(upperQuat).add(upperPos);
       smoothLambda = 5.5;
     }
 
