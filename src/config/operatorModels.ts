@@ -28,6 +28,32 @@ export interface OperatorBodySpec {
   footSize: readonly [number, number, number];
 }
 
+export interface OperatorGlbConfig {
+  /** Path relative to Vite `public/` directory (e.g. `models/operators/sample_female.glb`) */
+  path: string;
+  /** Uniform scale multiplier when `targetHeight` is not specified (default: 1.0) */
+  scale?: number;
+  /** Optional target standing height in meters for automatic scaling */
+  targetHeight?: number;
+  /** Y-axis rotation (radians) so the character faces +Z in seated space (default: 0) */
+  facingRotationY?: number;
+  /** Vertical offset (m) of Hips bone above seat cushion reference `seat.seatPos[1]` */
+  hipHeightAboveSeat?: number;
+  /** Forward Z offset (m) of Hips bone relative to `seat.seatPos[2]` */
+  hipForwardOffset?: number;
+  /** Optional vertical offset (m) from shoe sole to Foot bone; auto-measured if omitted */
+  footSoleOffsetY?: number;
+}
+
+export function resolveOperatorGlbUrl(
+  path: string,
+  baseUrl: string = import.meta.env.BASE_URL ?? '/'
+): string {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const normalizedPath = path.replace(/^\/+/, '');
+  return `${normalizedBase}${normalizedPath}`;
+}
+
 export interface OperatorModelDefinition {
   id: OperatorModelId;
   name: string;
@@ -37,6 +63,7 @@ export interface OperatorModelDefinition {
   badgeBg: string;
   description: string;
   body: OperatorBodySpec | null;
+  glb: OperatorGlbConfig | null;
 }
 
 export const OPERATOR_MODELS: Record<OperatorModelId, OperatorModelDefinition> = {
@@ -48,6 +75,8 @@ export const OPERATOR_MODELS: Record<OperatorModelId, OperatorModelDefinition> =
     color: '#3b78d8',
     badgeBg: 'rgba(59, 120, 216, 0.22)',
     description: '日本人成人男性の平均身長 (171.5cm) を基準にしたシンプル単色モデル。',
+    // 将来 public/models/operators/sample_male.glb を追加したらここに glb 設定を指定するだけで有効化可能
+    glb: null,
     body: {
       totalHeight: 1.715,
       seatedHeight: 0.89,
@@ -78,10 +107,17 @@ export const OPERATOR_MODELS: Record<OperatorModelId, OperatorModelDefinition> =
     id: 'female',
     name: '女性オペレーター',
     shortName: '女性',
-    heightLabel: '158.0 cm',
+    heightLabel: '162.5 cm',
     color: '#e85d88',
     badgeBg: 'rgba(232, 93, 136, 0.22)',
-    description: '日本人成人女性の平均身長 (158.0cm) を基準にしたシンプル単色モデル。',
+    description: '3Dキャラクターモデル (GLB) の女性オペレーターを搭乗表示します。',
+    glb: {
+      path: 'models/operators/sample_female.glb',
+      scale: 1.0,
+      facingRotationY: 0,
+      hipHeightAboveSeat: 0.115,
+      hipForwardOffset: 0.02,
+    },
     body: {
       totalHeight: 1.580,
       seatedHeight: 0.835,
@@ -116,6 +152,7 @@ export const OPERATOR_MODELS: Record<OperatorModelId, OperatorModelDefinition> =
     color: '#64748b',
     badgeBg: 'rgba(100, 116, 139, 0.22)',
     description: 'オペレーターを非表示にして運転席・レバー単体を確認します。',
+    glb: null,
     body: null,
   },
 };

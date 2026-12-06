@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { getOperatorModel, OPERATOR_MODEL_LIST, OPERATOR_MODELS } from '../../config/operatorModels';
+import {
+  getOperatorModel,
+  OPERATOR_MODEL_LIST,
+  OPERATOR_MODELS,
+  resolveOperatorGlbUrl,
+} from '../../config/operatorModels';
 import { YUMBO_MODEL_LIST, type YumboModelId } from '../../config/yumboModels';
 import {
   computeDemoStickInputs,
@@ -94,6 +99,21 @@ describe('operatorModels', () => {
     expect(getOperatorModel(undefined).id).toBe('male');
     expect(getOperatorModel('female').id).toBe('female');
     expect(getOperatorModel('none').id).toBe('none');
+  });
+
+  it('configures female GLB operator model and resolves Vite base URLs cleanly', () => {
+    expect(OPERATOR_MODELS.female.glb?.path).toBe('models/operators/sample_female.glb');
+    expect(OPERATOR_MODELS.male.glb).toBeNull();
+    expect(OPERATOR_MODELS.none.glb).toBeNull();
+    expect(resolveOperatorGlbUrl('models/operators/sample_female.glb', '/')).toBe(
+      '/models/operators/sample_female.glb'
+    );
+    expect(resolveOperatorGlbUrl('/models/operators/sample_female.glb', '/yumbo-sim/')).toBe(
+      '/yumbo-sim/models/operators/sample_female.glb'
+    );
+    expect(resolveOperatorGlbUrl('models/operators/sample_female.glb', '/yumbo-sim')).toBe(
+      '/yumbo-sim/models/operators/sample_female.glb'
+    );
   });
 });
 

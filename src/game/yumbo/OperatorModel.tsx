@@ -1,12 +1,40 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import {
+  Component,
+  forwardRef,
+  Suspense,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   getOperatorModel,
+  OPERATOR_MODEL_LIST,
+  resolveOperatorGlbUrl,
   type OperatorBodySpec,
+  type OperatorGlbConfig,
   type OperatorModelId,
 } from '../../config/operatorModels';
 import type { YumboSeatConfig } from '../../config/yumboModels';
+import {
+  applyGripFingerPose,
+  poseHumanoidSeatedLegs,
+  poseHumanoidUpperBodyAndArms,
+  prepareHumanoidRig,
+} from '../../utils/humanoidRig';
 import { computeRequiredTorsoPitch, solveTwoBoneIK3D } from '../../utils/operatorIK';
+
+if (typeof window !== 'undefined') {
+  for (const op of OPERATOR_MODEL_LIST) {
+    if (op.glb) {
+      useGLTF.preload(resolveOperatorGlbUrl(op.glb.path));
+    }
+  }
+}
 
 export interface OperatorPoseInput {
   upperBodyGroup: THREE.Group;
@@ -532,23 +560,283 @@ const OperatorFigure = forwardRef<
   );
 });
 
+interface OperatorErrorBoundaryProps {
+  resetKey: string;
+  fallback: ReactNode;
+  children: ReactNode;
+}
+
+interface OperatorErrorBoundaryState {
+  hasError: boolean;
+  lastKey: string;
+}
+
+class OperatorErrorBoundary extends Component<
+  OperatorErrorBoundaryProps,
+  OperatorErrorBoundaryState
+> {
+  state: OperatorErrorBoundaryState = {
+    hasError: false,
+    lastKey: this.props.resetKey,
+  };
+
+  static getDerivedStateFromProps(
+    props: OperatorErrorBoundaryProps,
+    state: OperatorErrorBoundaryState
+  ): Partial<OperatorErrorBoundaryState> | null {
+    if (props.resetKey !== state.lastKey) {
+      return { hasError: false, lastKey: props.resetKey };
+    }
+    return null;
+  }
+
+  static getDerivedStateFromError(): Partial<OperatorErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
+
+const GlbOperatorFigure = forwardRef<
+  OperatorModelHandle,
+  {
+    operatorId: Exclude<OperatorModelId, 'none'>;
+    glbConfig: OperatorGlbConfig;
+    seat: YumboSeatConfig;
+  }
+>(function GlbOperatorFigure({ operatorId, glbConfig, seat }, ref) {
+  const url = useMemo(() => resolveOperatorGlbUrl(glbConfig.path), [glbConfig.path]);
+  const gltf = useGLTF(url);
+
+  const rootGroupRef = useRef<THREE.Group>(null);
+  const animStateRef = useRef({
+    driveBlend: 0,
+    torsoPitch: seat.baseTorsoPitch,
+    torsoYaw: 0,
+    headYaw: 0,
+  });
+
+  const clonedScene = useMemo(() => {
+    const cloned = cloneSkeleton(gltf.scene);
+    cloned.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.frustumCulled = false;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    return cloned;
+  }, [gltf.scene]);
+
+  const rig = useMemo(
+    () =>
+      prepareHumanoidRig(clonedScene, {
+        scale: glbConfig.scale,
+        targetHeight: glbConfig.targetHeight,
+        facingRotationY: glbConfig.facingRotationY,
+        footSoleOffsetY: glbConfig.footSoleOffsetY,
+      }),
+    [
+      clonedScene,
+      glbConfig.scale,
+      glbConfig.targetHeight,
+      glbConfig.facingRotationY,
+      glbConfig.footSoleOffsetY,
+    ]
+  );
+
+  const hipOffset = useMemo(
+    () => ({
+      heightAboveSeat: glbConfig.hipHeightAboveSeat ?? 0.115,
+      forwardOffset: glbConfig.hipForwardOffset ?? 0.02,
+    }),
+    [glbConfig.hipHeightAboveSeat, glbConfig.hipForwardOffset]
+  );
+
+  const modelOffset = useMemo<[number, number, number]>(() => {
+    const [sx, sy, sz] = seat.seatPos;
+    return [
+      sx - rig.hipsBindPosCS.x,
+      sy + hipOffset.heightAboveSeat - rig.hipsBindPosCS.y,
+      sz + hipOffset.forwardOffset - rig.hipsBindPosCS.z,
+    ];
+  }, [seat.seatPos, hipOffset, rig.hipsBindPosCS]);
+
+  // Apply seated legs, gripping fingers, and initial neutral arm pose immediately
+  useEffect(() => {
+    applyGripFingerPose(rig);
+    poseHumanoidSeatedLegs(rig, seat, hipOffset);
+
+    if (rootGroupRef.current) {
+      const [sx, sy, sz] = seat.seatPos;
+      _lWorkLocal.set(sx + 0.24, sy + 0.24, sz + 0.26);
+      _rWorkLocal.set(sx - 0.24, sy + 0.24, sz + 0.26);
+      poseHumanoidUpperBodyAndArms(rig, {
+        rootGroup: rootGroupRef.current,
+        leftHandTarget: _lWorkLocal,
+        rightHandTarget: _rWorkLocal,
+        torsoPitch: seat.baseTorsoPitch,
+        torsoYaw: 0,
+        headYaw: 0,
+        driveBlend: 0,
+      });
+    }
+  }, [rig, seat, hipOffset]);
+
+  const maxArmReach = rig.upperArmLen + rig.forearmLen + rig.wristToGripLen;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      updatePose: (input: OperatorPoseInput) => {
+        const root = rootGroupRef.current;
+        if (!root) return;
+
+        const isVisible = input.visible ?? true;
+        root.visible = isVisible;
+        if (!isVisible) return;
+
+        const dt = Math.min(input.dt, 0.05);
+        const anim = animStateRef.current;
+        const [sx, sy, sz] = seat.seatPos;
+
+        const targetBlend = input.driveMode ? 1 : 0;
+        anim.driveBlend = THREE.MathUtils.lerp(
+          anim.driveBlend,
+          targetBlend,
+          1 - Math.exp(-9.5 * dt)
+        );
+
+        _lWorkLocal.set(sx + 0.24, sy + 0.24, sz + 0.26);
+        _rWorkLocal.set(sx - 0.24, sy + 0.24, sz + 0.26);
+        _lTravelLocal.set(sx + 0.08, sy + 0.14, sz + 0.44);
+        _rTravelLocal.set(sx - 0.08, sy + 0.14, sz + 0.44);
+
+        if (input.leftWorkGrip) {
+          input.leftWorkGrip.getWorldPosition(_lWorkLocal);
+          input.upperBodyGroup.worldToLocal(_lWorkLocal);
+        }
+        if (input.rightWorkGrip) {
+          input.rightWorkGrip.getWorldPosition(_rWorkLocal);
+          input.upperBodyGroup.worldToLocal(_rWorkLocal);
+        }
+        if (input.leftTravelGrip) {
+          input.leftTravelGrip.getWorldPosition(_lTravelLocal);
+          input.upperBodyGroup.worldToLocal(_lTravelLocal);
+        }
+        if (input.rightTravelGrip) {
+          input.rightTravelGrip.getWorldPosition(_rTravelLocal);
+          input.upperBodyGroup.worldToLocal(_rTravelLocal);
+        }
+
+        const arcLift = Math.sin(anim.driveBlend * Math.PI) * 0.055;
+        _lHandTarget.lerpVectors(_lWorkLocal, _lTravelLocal, anim.driveBlend);
+        _rHandTarget.lerpVectors(_rWorkLocal, _rTravelLocal, anim.driveBlend);
+        _lHandTarget.y += arcLift;
+        _rHandTarget.y += arcLift;
+
+        _hipMidPos.set(sx, sy + hipOffset.heightAboveSeat, sz + hipOffset.forwardOffset);
+        const reachPitch = computeRequiredTorsoPitch(
+          _hipMidPos,
+          rig.spineHeight,
+          rig.shoulderHalfWidth,
+          _lHandTarget,
+          _rHandTarget,
+          maxArmReach,
+          seat.baseTorsoPitch
+        );
+
+        const pushLean = (input.leftStickY + input.rightStickY) * 0.5 * 0.045;
+        const twistYaw = (input.rightStickY - input.leftStickY) * 0.035;
+        const targetPitch = Math.max(-0.12, Math.min(0.62, reachPitch + pushLean));
+
+        const torsoAlpha = 1 - Math.exp(-11 * dt);
+        anim.torsoPitch = THREE.MathUtils.lerp(anim.torsoPitch, targetPitch, torsoAlpha);
+        anim.torsoYaw = THREE.MathUtils.lerp(anim.torsoYaw, twistYaw, torsoAlpha);
+        anim.headYaw = THREE.MathUtils.lerp(
+          anim.headYaw,
+          input.headYawTarget ?? 0,
+          1 - Math.exp(-7 * dt)
+        );
+
+        poseHumanoidUpperBodyAndArms(rig, {
+          rootGroup: root,
+          leftHandTarget: _lHandTarget,
+          rightHandTarget: _rHandTarget,
+          torsoPitch: anim.torsoPitch,
+          torsoYaw: anim.torsoYaw,
+          headYaw: anim.headYaw,
+          driveBlend: anim.driveBlend,
+        });
+      },
+    }),
+    [rig, seat, hipOffset, maxArmReach]
+  );
+
+  return (
+    <group ref={rootGroupRef} name={`operator-glb-${operatorId}`}>
+      <group
+        position={modelOffset}
+        rotation={[0, rig.facingRotationY, 0]}
+        scale={rig.effectiveScale}
+      >
+        <primitive object={clonedScene} />
+      </group>
+    </group>
+  );
+});
+
 export const OperatorModel = forwardRef<OperatorModelHandle, OperatorModelProps>(function OperatorModel(
   { operatorId, seat },
   ref
 ) {
   const def = getOperatorModel(operatorId);
+  const activeHandleRef = useRef<OperatorModelHandle | null>(null);
 
-  if (def.id === 'none' || !def.body) {
+  useImperativeHandle(
+    ref,
+    () => ({
+      updatePose: (input: OperatorPoseInput) => {
+        activeHandleRef.current?.updatePose(input);
+      },
+    }),
+    []
+  );
+
+  if (def.id === 'none' || (!def.body && !def.glb)) {
     return null;
   }
 
-  return (
+  const proceduralFallback = def.body ? (
     <OperatorFigure
-      ref={ref}
+      ref={activeHandleRef}
       operatorId={def.id}
       body={def.body}
       color={def.color}
       seat={seat}
     />
-  );
+  ) : null;
+
+  if (def.glb) {
+    return (
+      <OperatorErrorBoundary resetKey={def.id} fallback={proceduralFallback}>
+        <Suspense fallback={proceduralFallback}>
+          <GlbOperatorFigure
+            ref={activeHandleRef}
+            operatorId={def.id}
+            glbConfig={def.glb}
+            seat={seat}
+          />
+        </Suspense>
+      </OperatorErrorBoundary>
+    );
+  }
+
+  return proceduralFallback;
 });
