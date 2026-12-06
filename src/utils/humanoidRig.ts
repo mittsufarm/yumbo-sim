@@ -145,6 +145,12 @@ const _lElbowPole = new THREE.Vector3();
 const _rElbowPole = new THREE.Vector3();
 const _lElbowCrease = new THREE.Vector3();
 const _rElbowCrease = new THREE.Vector3();
+const _lThumbRef = new THREE.Vector3();
+const _rThumbRef = new THREE.Vector3();
+const _lBackOfHand = new THREE.Vector3();
+const _rBackOfHand = new THREE.Vector3();
+const _lKnuckleTarget = new THREE.Vector3();
+const _rKnuckleTarget = new THREE.Vector3();
 const _lKneePoleOut = new THREE.Vector3();
 const _rKneePoleOut = new THREE.Vector3();
 const _segDir = new THREE.Vector3();
@@ -564,41 +570,69 @@ function computeBendPoleDir(
 }
 
 /**
- * Applies a natural lever-gripping finger curl pose on both hands.
+ * Applies a natural lever-gripping finger and thumb curl pose in Character/Hand space
+ * (invariant to per-rig bind-pose finger/thumb bone roll conventions).
  */
 export function applyGripFingerPose(rig: PreparedHumanoidRig): void {
-  const curlAngles = [-0.90, -1.05, -0.70];
-  const thumbAngles = [-0.28, -0.45, -0.55];
+  // Cumulative curl angles around hand-space +Z*sign toward palm (-Y)
+  const cumFingerCurls = [-0.85, -1.90, -2.65];
 
   const applySide = (
+    handBone: THREE.Bone | null,
     fingers: HumanoidBoneMap['leftFingers'],
     sign: 1 | -1
   ) => {
+    const handCS = handBone ? rig.restData.get(handBone)?.restCSQuat : undefined;
+
     const groups = [fingers.index, fingers.middle, fingers.ring, fingers.little];
     for (const triple of groups) {
+      let prevCS = handCS ? _prevCS.copy(handCS) : null;
       triple.forEach((bone, idx) => {
         if (!bone) return;
         const data = rig.restData.get(bone);
         if (!data) return;
-        _euler.set(0, 0, curlAngles[idx] * sign, 'XYZ');
-        _deltaQuat.setFromEuler(_euler);
-        bone.quaternion.multiplyQuaternions(data.restLocalQuat, _deltaQuat).normalize();
+        if (prevCS) {
+          _deltaQuat.setFromAxisAngle(_fwdAxis, cumFingerCurls[idx] * sign);
+          _targetCS.multiplyQuaternions(_deltaQuat, data.restCSQuat).normalize();
+          _invParentCS.copy(prevCS).invert();
+          bone.quaternion.multiplyQuaternions(_invParentCS, _targetCS).normalize();
+          prevCS.copy(_targetCS);
+        } else {
+          const stepAngle = idx === 0 ? -0.85 : idx === 1 ? -1.05 : -0.75;
+          _euler.set(0, 0, stepAngle * sign, 'XYZ');
+          _deltaQuat.setFromEuler(_euler);
+          bone.quaternion.multiplyQuaternions(data.restLocalQuat, _deltaQuat).normalize();
+        }
       });
     }
 
+    // Cumulative hand-space opposition & wrap for Thumb1/2/3 so thumb hugs the INNER (-Y) side of the lever
+    const thumbEulers: ReadonlyArray<readonly [number, number, number]> = [
+      [0.65, -0.05 * sign, -0.35 * sign],
+      [0.45, 0.35 * sign, -0.15 * sign],
+      [0.35, 0.65 * sign, 0.15 * sign],
+    ];
+    let prevThumbCS = handCS ? _prevCS.copy(handCS) : null;
     fingers.thumb.forEach((bone, idx) => {
       if (!bone) return;
       const data = rig.restData.get(bone);
       if (!data) return;
-      const yaw = idx === 0 ? 0.35 * sign : 0;
-      _euler.set(0, yaw, thumbAngles[idx] * sign, 'YXZ');
+      const [rx, ry, rz] = thumbEulers[idx];
+      _euler.set(rx, ry, rz, 'XYZ');
       _deltaQuat.setFromEuler(_euler);
-      bone.quaternion.multiplyQuaternions(data.restLocalQuat, _deltaQuat).normalize();
+      if (prevThumbCS) {
+        _targetCS.multiplyQuaternions(_deltaQuat, data.restCSQuat).normalize();
+        _invParentCS.copy(prevThumbCS).invert();
+        bone.quaternion.multiplyQuaternions(_invParentCS, _targetCS).normalize();
+        prevThumbCS.copy(_targetCS);
+      } else {
+        bone.quaternion.multiplyQuaternions(data.restLocalQuat, _deltaQuat).normalize();
+      }
     });
   };
 
-  applySide(rig.bones.leftFingers, 1);
-  applySide(rig.bones.rightFingers, -1);
+  applySide(rig.bones.leftHand, rig.bones.leftFingers, 1);
+  applySide(rig.bones.rightHand, rig.bones.rightFingers, -1);
 }
 
 /**
@@ -824,14 +858,45 @@ export function poseHumanoidUpperBodyAndArms(
     params.rootGroup.worldToLocal(_rShoulderPos);
   }
 
-  // 4. Solve 2-Bone Arm IK (shoulder -> palm grip center)
-  const totalForearmReach = rig.forearmLen + rig.wristToGripLen;
+  // 4. Solve 2-Bone Arm IK so the palm pocket (not the knuckles) centers on each lever grip
+  const wristToPocketLen = rig.wristToGripLen * 0.88;
+  const totalForearmReach = rig.forearmLen + wristToPocketLen;
+  const palmPocketOffset = 0.032 * rig.effectiveScale;
+  const gripVerticalOffset = -0.015 * rig.effectiveScale;
+
   _lElbowPole.set(0.52, -0.78, -0.36);
   _rElbowPole.set(-0.52, -0.78, -0.36);
 
+  // Forearm pronation reference: thumb pointing UP (+Y) and slightly INWARD toward operator centerline
+  _lThumbRef.set(-0.18, 0.97, 0.12).normalize();
+  _rThumbRef.set(0.18, 0.97, 0.12).normalize();
+
+  // Compute outward back-of-hand vector so knuckles sit outside the grip while the palm wraps inward
+  _segDir.subVectors(params.leftHandTarget, _lShoulderPos);
+  if (_segDir.lengthSq() < 1e-6) _segDir.set(0, 0, 1);
+  else _segDir.normalize();
+  _lBackOfHand.crossVectors(_lThumbRef, _segDir);
+  if (_lBackOfHand.lengthSq() < 1e-6) _lBackOfHand.set(1, 0, 0);
+  else _lBackOfHand.normalize();
+  _lKnuckleTarget
+    .copy(params.leftHandTarget)
+    .addScaledVector(_lBackOfHand, palmPocketOffset)
+    .addScaledVector(_upAxis, gripVerticalOffset);
+
+  _segDir.subVectors(params.rightHandTarget, _rShoulderPos);
+  if (_segDir.lengthSq() < 1e-6) _segDir.set(0, 0, 1);
+  else _segDir.normalize();
+  _rBackOfHand.crossVectors(_rThumbRef, _segDir).negate();
+  if (_rBackOfHand.lengthSq() < 1e-6) _rBackOfHand.set(-1, 0, 0);
+  else _rBackOfHand.normalize();
+  _rKnuckleTarget
+    .copy(params.rightHandTarget)
+    .addScaledVector(_rBackOfHand, palmPocketOffset)
+    .addScaledVector(_upAxis, gripVerticalOffset);
+
   solveTwoBoneIK3D(
     _lShoulderPos,
-    params.leftHandTarget,
+    _lKnuckleTarget,
     _lElbowPole,
     rig.upperArmLen,
     totalForearmReach,
@@ -840,7 +905,7 @@ export function poseHumanoidUpperBodyAndArms(
   );
   solveTwoBoneIK3D(
     _rShoulderPos,
-    params.rightHandTarget,
+    _rKnuckleTarget,
     _rElbowPole,
     rig.upperArmLen,
     totalForearmReach,
@@ -848,7 +913,7 @@ export function poseHumanoidUpperBodyAndArms(
     _rPalmOut
   );
 
-  // Left arm aiming (elbow crease is opposite of outward elbow bend direction)
+  // Left arm: UpperArm follows natural elbow hinge plane; LowerArm pronates to vertical joystick grip
   computeBendPoleDir(_lShoulderPos, _lElbowPos, _lPalmOut, _lElbowPole, _lElbowCrease).negate();
   _segDir.subVectors(_lElbowPos, _lShoulderPos);
   aimBoneWithFrame(
@@ -867,7 +932,7 @@ export function poseHumanoidUpperBodyAndArms(
     _lUpperArmCS,
     bindFramesInv.leftLowerArm,
     _segDir,
-    _lElbowCrease,
+    _lThumbRef,
     _currFrame
   );
   if (bones.leftHand) {
@@ -877,7 +942,7 @@ export function poseHumanoidUpperBodyAndArms(
     }
   }
 
-  // Right arm aiming
+  // Right arm: UpperArm follows natural elbow hinge plane; LowerArm pronates to vertical joystick grip
   computeBendPoleDir(_rShoulderPos, _rElbowPos, _rPalmOut, _rElbowPole, _rElbowCrease).negate();
   _segDir.subVectors(_rElbowPos, _rShoulderPos);
   aimBoneWithFrame(
@@ -896,7 +961,7 @@ export function poseHumanoidUpperBodyAndArms(
     _rUpperArmCS,
     bindFramesInv.rightLowerArm,
     _segDir,
-    _rElbowCrease,
+    _rThumbRef,
     _currFrame
   );
   if (bones.rightHand) {

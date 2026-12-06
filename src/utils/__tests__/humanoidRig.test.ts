@@ -126,7 +126,10 @@ function buildSyntheticFemaleRig(): THREE.Group {
   const lHand = makeBone('J_Bip_L_Hand', lLowerArm, [0.2147, 0, 0]);
   makeBone('J_Bip_L_Middle1', lHand, [0.0664, 0.0074, 0.002]);
   makeBone('J_Bip_L_Index1', lHand, [0.0655, 0.0074, 0.0197]);
-  makeBone('J_Bip_L_Thumb1', lHand, [0.0035, -0.01, 0.016]);
+  const lThumb1 = makeBone('J_Bip_L_Thumb1', lHand, [0.0035, -0.01, 0.016]);
+  lThumb1.quaternion.set(0.703, -0.247, 0.244, 0.621).normalize();
+  const lThumb2 = makeBone('J_Bip_L_Thumb2', lThumb1, [0.0466, 0, 0]);
+  makeBone('J_Bip_L_Thumb3', lThumb2, [0.0287, 0, 0]);
 
   const rShoulder = makeBone('J_Bip_R_Shoulder', upperChest, [-0.0224, 0.1057, -0.03]);
   const rUpperArm = makeBone('J_Bip_R_UpperArm', rShoulder, [-0.0862, -0.0123, 0]);
@@ -134,7 +137,10 @@ function buildSyntheticFemaleRig(): THREE.Group {
   const rHand = makeBone('J_Bip_R_Hand', rLowerArm, [-0.2147, 0, 0]);
   makeBone('J_Bip_R_Middle1', rHand, [-0.0664, 0.0074, 0.002]);
   makeBone('J_Bip_R_Index1', rHand, [-0.0655, 0.0074, 0.0197]);
-  makeBone('J_Bip_R_Thumb1', rHand, [-0.0035, -0.01, 0.016]);
+  const rThumb1 = makeBone('J_Bip_R_Thumb1', rHand, [-0.0035, -0.01, 0.016]);
+  rThumb1.quaternion.set(0.703, 0.247, -0.244, 0.621).normalize();
+  const rThumb2 = makeBone('J_Bip_R_Thumb2', rThumb1, [-0.0466, 0, 0]);
+  makeBone('J_Bip_R_Thumb3', rThumb2, [-0.0287, 0, 0]);
 
   const lUpperLeg = makeBone('J_Bip_L_UpperLeg', hips, [0.0772, -0.0398, -0.0037]);
   const lLowerLeg = makeBone('J_Bip_L_LowerLeg', lUpperLeg, [0, -0.3529, -0.0074]);
@@ -303,11 +309,31 @@ describe('humanoidRig excavator seating & IK', () => {
           expect(rKneePos.y).toBeGreaterThanOrEqual(sy - 0.04);
         }
 
-        // Palm centers reach grip targets comfortably
+        // Palm pockets align with grips, palms face inward, and thumbs wrap on the INSIDE of levers
         const lMidPos = new THREE.Vector3();
         const rMidPos = new THREE.Vector3();
+        const lThumb3Pos = new THREE.Vector3();
+        const rThumb3Pos = new THREE.Vector3();
+        const lHandQuat = new THREE.Quaternion();
+        const rHandQuat = new THREE.Quaternion();
         rig.bones.leftFingers.middle[0]!.getWorldPosition(lMidPos);
         rig.bones.rightFingers.middle[0]!.getWorldPosition(rMidPos);
+        rig.bones.leftFingers.thumb[2]!.getWorldPosition(lThumb3Pos);
+        rig.bones.rightFingers.thumb[2]!.getWorldPosition(rThumb3Pos);
+        rig.bones.leftHand!.getWorldQuaternion(lHandQuat);
+        rig.bones.rightHand!.getWorldQuaternion(rHandQuat);
+
+        const lPalmNormal = new THREE.Vector3(0, -1, 0).applyQuaternion(lHandQuat);
+        const rPalmNormal = new THREE.Vector3(0, -1, 0).applyQuaternion(rHandQuat);
+        expect(lPalmNormal.x).toBeLessThan(-0.7);
+        expect(rPalmNormal.x).toBeGreaterThan(0.7);
+
+        // Knuckles stay on the outside of the lever while thumbs oppose on the inside
+        expect(lMidPos.x).toBeGreaterThan(leftTarget.x);
+        expect(rMidPos.x).toBeLessThan(rightTarget.x);
+        expect(lThumb3Pos.x).toBeLessThan(leftTarget.x);
+        expect(rThumb3Pos.x).toBeGreaterThan(rightTarget.x);
+
         expect(lMidPos.distanceTo(leftTarget)).toBeLessThan(0.08);
         expect(rMidPos.distanceTo(rightTarget)).toBeLessThan(0.08);
       }

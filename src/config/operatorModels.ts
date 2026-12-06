@@ -71,12 +71,17 @@ export const OPERATOR_MODELS: Record<OperatorModelId, OperatorModelDefinition> =
     id: 'male',
     name: '男性オペレーター',
     shortName: '男性',
-    heightLabel: '171.5 cm',
+    heightLabel: '178.3 cm',
     color: '#3b78d8',
     badgeBg: 'rgba(59, 120, 216, 0.22)',
-    description: '日本人成人男性の平均身長 (171.5cm) を基準にしたシンプル単色モデル。',
-    // 将来 public/models/operators/sample_male.glb を追加したらここに glb 設定を指定するだけで有効化可能
-    glb: null,
+    description: '3Dキャラクターモデル (GLB) の男性オペレーターを搭乗表示します。',
+    glb: {
+      path: 'models/operators/sample_male.glb',
+      scale: 1.0,
+      facingRotationY: 0,
+      hipHeightAboveSeat: 0.125,
+      hipForwardOffset: 0.02,
+    },
     body: {
       totalHeight: 1.715,
       seatedHeight: 0.89,

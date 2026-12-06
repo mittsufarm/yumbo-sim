@@ -101,9 +101,9 @@ describe('operatorModels', () => {
     expect(getOperatorModel('none').id).toBe('none');
   });
 
-  it('configures female GLB operator model and resolves Vite base URLs cleanly', () => {
+  it('configures male and female GLB operator models and resolves Vite base URLs cleanly', () => {
+    expect(OPERATOR_MODELS.male.glb?.path).toBe('models/operators/sample_male.glb');
     expect(OPERATOR_MODELS.female.glb?.path).toBe('models/operators/sample_female.glb');
-    expect(OPERATOR_MODELS.male.glb).toBeNull();
     expect(OPERATOR_MODELS.none.glb).toBeNull();
     expect(resolveOperatorGlbUrl('models/operators/sample_female.glb', '/')).toBe(
       '/models/operators/sample_female.glb'
